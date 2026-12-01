@@ -1,5 +1,5 @@
 import { ArrowRight, Archive, ExternalLink, GitBranch, Globe, Lock, Plus, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CreateBranchForm, CreateRepoForm } from '../components/RepoForms';
 import { RepoDiagnostics } from '../components/RepoDiagnostics';
@@ -39,15 +39,11 @@ export function RepositoryPage() {
     return q ? all.filter((r) => `${r.fullName} ${r.description ?? ''}`.toLowerCase().includes(q)) : all;
   }, [all, query]);
 
-  // Preselect from ?repo= ONCE. Re-running on every list change (Refresh, new repo) would override the user's own choice.
-  const preselected = useRef(false);
   useEffect(() => {
     const want = params.get('repo')?.toLowerCase();
-    if (!want || preselected.current) return;
+    if (!want) return;
     const r = all.find((x) => x.fullName.toLowerCase() === want);
-    if (!r) return;
-    preselected.current = true;
-    if (r.id !== repo?.id) setRepo(r);
+    if (r && r.id !== repo?.id) setRepo(r);
   }, [all]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const branches = useAsync((signal) => (repo ? listBranches(github, repo.owner, repo.name, signal) : Promise.resolve<Branch[]>([])), [github, repo?.id]);
@@ -80,7 +76,6 @@ export function RepositoryPage() {
             {repos.status === 'loading' && !repos.data && <Spinner label="Loading repositories" />}
             <button type="button" aria-expanded={showDiag} onClick={() => setShowDiag((v) => !v)} className="tap text-sm text-accent-fg hover:underline">Not seeing your repositories?</button>
             {showDiag && <RepoDiagnostics repo={repo?.fullName} />}
-            {!!repos.data?.skipped && <p role="status" className="text-xs text-warn">{repos.data.skipped === 1 ? '1 repository returned by GitHub could not be read and is not shown.' : `${repos.data.skipped} repositories returned by GitHub could not be read and are not shown.`}</p>}
             {repos.data?.truncated && <p className="text-xs text-muted">Showing the {all.length} most recently updated repositories. Use search to narrow them down.</p>}
           </div>
           {repos.status !== 'loading' || repos.data ? (

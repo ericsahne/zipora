@@ -19,18 +19,3 @@ export interface DiagnoseReport {
   rateLimit: { remaining: string | null; reset: string | null };
   diagnosis: Diagnosis[];
 }
-
-/** What the BROWSER received for the exact request the repository list makes (through /api/github). */
-export interface BrowserProbe {
-  status: number;
-  contentType: string | null;
-  /** The proxy's own note: which GitHub path it called, GitHub's status, and how many items came back. */
-  serverSaw: string | null;
-  bytes: number;
-  isArray: boolean;
-  items: number;
-  parsed: number;
-  skipped: number;
-  firstItemFields: string[];
-  error?: string;
-}

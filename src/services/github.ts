@@ -6,17 +6,12 @@ const enc = encodeURIComponent;
 
 export function parseRepo(raw: unknown): Repo | null {
   const r = raw as Record<string, unknown> | null;
-  if (!r || typeof r !== 'object' || typeof r.id !== 'number') return null;
-  // GitHub always sends full_name ("owner/name"); use it when the owner object or name is missing instead of dropping the repository.
-  const full = typeof r.full_name === 'string' && r.full_name.includes('/') ? r.full_name : undefined;
-  const ownerLogin = (r.owner as Record<string, unknown> | null | undefined)?.login;
-  const owner = typeof ownerLogin === 'string' ? ownerLogin : full?.split('/')[0];
-  const name = typeof r.name === 'string' ? r.name : full?.split('/').slice(1).join('/');
-  if (!owner || !name) return null;
+  const owner = (r?.owner as Record<string, unknown> | undefined)?.login;
+  if (!r || typeof r.id !== 'number' || typeof r.name !== 'string' || typeof owner !== 'string') return null;
   const perms = r.permissions as Record<string, unknown> | undefined;
   return {
-    id: r.id, name, owner,
-    fullName: full ?? `${owner}/${name}`,
+    id: r.id, name: r.name, owner,
+    fullName: str(r.full_name, `${owner}/${r.name}`),
     private: r.private === true,
     description: typeof r.description === 'string' ? r.description : null,
     defaultBranch: str(r.default_branch, 'main'),
@@ -30,33 +25,17 @@ export function parseRepo(raw: unknown): Repo | null {
 
 const unexpected = () => new EngineError('GITHUB_API', 'GitHub returned an unexpected response.', { hint: 'Try again in a moment.' });
 
-/** The one repository-list request: used by the list and by the diagnostics probe so they can never differ. */
-export const repoListPath = (page: number): string => `/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&per_page=100&page=${page}`;
-
-/**
- * Pages through the user's repositories (owner, collaborator, organisation member; all visibilities).
- * The query is exactly the one the diagnostics use (proven against GitHub); newest-first ordering is done here, not via `sort=`.
- * Only an EMPTY page ends the list: GitHub may return a short page while more remain. Items that cannot be read are counted
- * in `skipped` (never silently dropped), and a response whose items are all unreadable is an error, not an empty list.
- */
-export async function listRepositories(client: GitHubClient, opts: { maxPages?: number; signal?: AbortSignal } = {}): Promise<{ repos: Repo[]; truncated: boolean; skipped: number }> {
-  const max = opts.maxPages ?? 10;
+/** Pages through the user's repositories (owner, collaborator, organisation member). */
+export async function listRepositories(client: GitHubClient, opts: { maxPages?: number; signal?: AbortSignal } = {}): Promise<{ repos: Repo[]; truncated: boolean }> {
+  const max = opts.maxPages ?? 5;
   const repos: Repo[] = [];
-  let skipped = 0;
-  const done = (truncated: boolean) => {
-    if (repos.length === 0 && skipped > 0) {
-      throw new EngineError('GITHUB_API', `GitHub returned ${skipped} repositories that could not be read.`, { hint: 'Use "Not seeing your repositories?" to run diagnostics and report the result.' });
-    }
-    repos.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); // newest first (ISO timestamps sort lexicographically)
-    return { repos, truncated, skipped };
-  };
   for (let page = 1; page <= max; page++) {
-    const raw = await client.request<unknown>('GET', repoListPath(page), { signal: opts.signal });
+    const raw = await client.request<unknown>('GET', `/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&per_page=100&page=${page}&sort=updated`, { signal: opts.signal });
     if (!Array.isArray(raw)) throw unexpected();
-    if (raw.length === 0) return done(false);
-    for (const x of raw) { const r = parseRepo(x); if (r) repos.push(r); else skipped++; }
+    for (const x of raw) { const r = parseRepo(x); if (r) repos.push(r); }
+    if (raw.length < 100) return { repos, truncated: false };
   }
-  return done(true);
+  return { repos, truncated: true };
 }
 
 export async function listBranches(client: GitHubClient, owner: string, repo: string, signal?: AbortSignal): Promise<Branch[]> {

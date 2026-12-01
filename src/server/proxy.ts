@@ -32,7 +32,7 @@ const FORWARD_RESPONSE_HEADERS = [
 const UPSTREAM_TIMEOUT_MS = 55_000;
 
 function upstreamTarget(url: URL, method: string): string {
-  if (!url.pathname.startsWith(PREFIX + '/')) throw new ApiError(404, 'NOT_FOUND', `Unknown endpoint (${url.pathname}).`);
+  if (!url.pathname.startsWith(PREFIX + '/')) throw new ApiError(404, 'NOT_FOUND', 'Unknown endpoint.');
   const rest = url.pathname.slice(PREFIX.length);
   let decoded: string;
   try { decoded = decodeURIComponent(rest); } catch { throw new ApiError(400, 'BAD_PATH', 'Malformed path.'); }
@@ -41,7 +41,7 @@ function upstreamTarget(url: URL, method: string): string {
   }
   // A path can allow several methods (e.g. GET and POST /user/repos): match on path AND method.
   const forPath = RULES.filter((r) => r.re.test(rest));
-  if (forPath.length === 0) throw new ApiError(403, 'ENDPOINT_NOT_ALLOWED', `This GitHub endpoint is not available through ZIPORA (${method} ${rest}).`, { hint: 'Only repository, branch and Git Data API calls needed for deployment are allowed.' });
+  if (forPath.length === 0) throw new ApiError(403, 'ENDPOINT_NOT_ALLOWED', 'This GitHub endpoint is not available through ZIPORA.', { hint: 'Only repository, branch and Git Data API calls needed for deployment are allowed.' });
   if (!forPath.some((r) => r.method === method)) {
     const allowed = forPath.map((r) => r.method).join(', ');
     throw new ApiError(405, 'METHOD_NOT_ALLOWED', `Use ${allowed} for this endpoint.`, { headers: { allow: allowed } });
@@ -51,7 +51,7 @@ function upstreamTarget(url: URL, method: string): string {
     if (!QUERY_KEYS.has(k) || !/^[A-Za-z0-9_,.-]{1,100}$/.test(v)) throw new ApiError(400, 'BAD_QUERY', `Query parameter "${k}" is not allowed.`);
     q.append(k, v);
   }
-  const qs = q.toString().replace(/%2C/g, ','); // keep commas literal, byte-identical to the diagnostics request (values are validated)
+  const qs = q.toString();
   return `https://api.github.com${rest}${qs ? `?${qs}` : ''}`;
 }
 
@@ -107,18 +107,15 @@ export function createProxy(cfg: AuthConfig, deps: Deps) {
 
     // Safe diagnostics for Vercel logs: status, GitHub's message, user, scopes and repository count. Never tokens or bodies.
     const pathOnly = new URL(target).pathname;
-    let repoCount: number | undefined;
     if (payload && (upstream.status >= 400 || (pathOnly === '/user/repos' && req.method === 'GET'))) {
       let parsed: unknown;
       try { parsed = JSON.parse(new TextDecoder().decode(payload)); } catch { /* not JSON */ }
       const msg = (parsed as { message?: unknown } | undefined)?.message;
-      if (Array.isArray(parsed)) repoCount = parsed.length;
       logInfo('github', {
         req: `${req.method} ${pathOnly}`, status: upstream.status, user: ctx.session.user.login, scopes: upstream.headers.get('x-oauth-scopes') ?? 'no-header',
         ...(Array.isArray(parsed) ? { repos: parsed.length } : {}), ...(upstream.status >= 400 && typeof msg === 'string' ? { message: msg } : {}),
       }, [cfg.clientSecret, ...cfg.secrets]);
     }
-    out['x-zipora-upstream'] = `${req.method} ${pathOnly} ${upstream.status}${repoCount !== undefined ? ` items=${repoCount}` : ''}`; // lets the browser compare what GitHub returned with what it received
     return respond(payload, upstream.status, out, cookies);
   };
 }
